@@ -1,0 +1,21 @@
+/* GREEN R1: explicitly scoped to configured public DEMO */
+.green-brushup-demo .owner-main{padding:clamp(14px,2vw,26px)}
+.green-brushup-demo .owner-topbar{min-height:62px;padding:10px 20px}
+.green-brushup-demo .owner-heading{margin-bottom:14px}
+.green-brushup-demo .owner-heading h2{font-size:clamp(24px,2.5vw,32px)}
+.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.green-brushup-demo .owner-stat{padding:14px;min-width:0;overflow-wrap:anywhere;text-align:left}
+.green-brushup-demo .owner-stat strong{font-size:30px;line-height:1.2}
+.green-brushup-demo .owner-sidebar{overflow-y:auto}
+.green-brushup-demo #dpro-guide-launcher{position:static!important;inset:auto!important;transform:none!important;width:100%;box-shadow:none;margin:0;justify-content:flex-start}
+.green-brushup-demo .green-r1-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.green-brushup-demo .green-r1-controls [aria-pressed=true]{background:#17613d;color:#fff}
+.green-brushup-demo .green-r1-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:10px 0 18px}
+.green-brushup-demo .green-r1-days.single{grid-template-columns:1fr}
+.green-brushup-demo .green-r1-day{min-width:0;border:1px solid #cdded3;border-radius:8px;padding:8px;background:white}
+.green-brushup-demo .green-r1-day h4{font-size:13px;margin:0 0 6px}
+.green-brushup-demo .green-r1-event{display:block;width:100%;text-align:left;padding:6px;margin:4px 0;border:1px solid #c3d8ca;border-radius:6px;background:#eef8f0;color:#17462b;overflow-wrap:anywhere;cursor:pointer}
+.green-brushup-demo #green-r1-back[hidden],.green-brushup-demo #green-r1-grid[hidden]{display:none!important}
+@media(max-width:1100px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:1fr}.green-brushup-demo .owner-topbar{padding:8px}.green-brushup-demo .owner-topbar h1{font-size:18px}.green-brushup-demo .owner-top-actions{gap:4px}.green-brushup-demo .owner-stat strong{font-size:26px}}
+@media(max-width:1100px){.green-brushup-demo .green-r1-pad{display:none}}

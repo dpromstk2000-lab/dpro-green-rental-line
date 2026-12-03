@@ -230,6 +230,7 @@
       Green.toast("一時コードでログイン中です。最初に新しい管理コードを設定してください。", "error");
     }
     state.currentView = view;
+    if (autoDemo) window.GreenBrushupR1?.view(view, loadView);
     $$("[data-view-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.viewPanel === view));
     $$("[data-view]").forEach((button) => button.classList.toggle("is-active", button.dataset.view === view));
     const titles = { dashboard: "ダッシュボード", inquiries: "問い合わせ", leads: "営業対応", "site-checks": "現地確認", customers: "顧客", sites: "拠点・設置場所", contracts: "利用・契約状態", assets: "植物・鉢台帳", installations: "設置・移動", visits: "巡回予定", reports: "作業報告", replacements: "交換・回収・養生", messages: "LINE・メッセージ", stock: "簡易在庫", "facility-settings": "店舗・事業所設定", "business-calendar": "営業日・休日", announcements: "公開お知らせ", blog: "ブログ・コラム", features: "機能設定" };
@@ -411,15 +412,25 @@
       ["導入準備中", counts.preparing, "inquiries", "計画・準備・設置予定"],
       ["利用中顧客", counts.activeCustomers, "customers", "現在の利用顧客"],
       ["利用中契約", counts.activeContracts, "contracts", "金額情報は扱いません"],
-      ["本日の巡回", counts.todayVisits, "dashboard", "GREEN-7で本格連携"],
-      ["巡回未完了", counts.unfinishedVisits, "dashboard", "本日の未完了"],
+      ["本日の巡回", counts.todayVisits, autoDemo ? "visits" : "dashboard", autoDemo ? "本日の訪問予定を確認" : "GREEN-7で本格連携"],
+      ["巡回未完了", counts.unfinishedVisits, autoDemo ? "visits" : "dashboard", "本日の未完了"],
       ["設置中植物", counts.installedPlants || 0, "assets", "顧客拠点に設置中"],
       ["交換候補", counts.replacementCandidates || 0, "assets", "状態確認が必要"],
       ["設置準備中", counts.installationPreparing || 0, "installations", "完了前の設置計画"],
       ["在庫不足警告", counts.stockWarnings || 0, "stock", "警告基準以下"],
     ];
     $("#dashboard-stats").innerHTML = cards.map(([label,count,view,note], index) => `<button class="owner-stat${index < 2 && count ? " is-alert" : ""}" data-go="${view}"><small>${label}</small><strong>${count}</strong><span>${note}</span></button>`).join("");
-    $$('[data-go]', $("#dashboard-stats")).forEach((button) => button.addEventListener("click", () => loadView(button.dataset.go)));
+    $$('[data-go]', $("#dashboard-stats")).forEach((button) => button.addEventListener("click", () => {
+      if (autoDemo && button.dataset.go === 'visits') {
+        const day = String(result.data.today).slice(0,10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+          $('#visit-from').value=day; $('#visit-to').value=day;
+          $('#visit-status').value=''; $('#visit-staff').value=''; $('#visit-search').value='';
+          if (state.visitTab !== 'schedules') { setVisitTab('schedules'); }
+        }
+      }
+      return loadView(button.dataset.go);
+    }));
     const items = result.data.attention || [];
     $("#dashboard-attention").innerHTML = items.length ? `<div class="owner-attention-list">${items.map((item) => `<div class="owner-attention-item"><span><strong>${item.type === "inquiry" ? "問い合わせ" : "営業案件"}</strong><small class="owner-row-sub">${formatDateTime(item.occurredAt)}</small></span>${statusChip(item.status)} </div>`).join("")}</div>` : '<div class="owner-empty">期限の近い対応はありません。</div>';
   }
@@ -897,6 +908,7 @@
     if ($('#visit-search').value.trim()) params.set('search', $('#visit-search').value.trim());
     $('#visit-rows').innerHTML = emptyRow(7, '読み込み中です…');
     const result = await Green.api(`/api/admin/visits?${params}`);
+    if (autoDemo && (from !== $('#visit-from').value || to !== $('#visit-to').value)) return;
     state.visits = result.data.items || [];
     state.visitMap = new Map(state.visits.map((item) => [item.id, item]));
     const counts = {
@@ -915,6 +927,7 @@
       return `<tr><td><span class="owner-route-order">${esc(routeOrder)}</span></td><td><span class="owner-row-title">${Green.formatDate(item.planned_date)}</span><span class="owner-row-sub">${esc(time)}</span></td><td><span class="owner-row-title">${esc(item.customer?.company_name || item.customer?.contact_name || '顧客')}</span><span class="owner-row-sub">${esc(item.site?.site_name || '拠点未設定')}</span></td><td>${esc(item.planned_work || '定期メンテナンス')}<span class="owner-row-sub">${esc(labels.visitType[item.visit_type] || item.visit_type)} ${scheduleWarning}</span></td><td>${primary ? esc(primary.staff?.display_name || state.staffMap.get(primary.staff_id)?.display_name || '担当') : '<span class="owner-warning-number">未割当</span>'}</td><td>${statusChip(item.status, 'visit')}</td><td><button class="owner-row-action" data-visit="${item.id}">詳細</button></td></tr>`;
     }).join('') : emptyRow(7);
     $$('[data-visit]').forEach((button) => button.addEventListener('click', () => openVisit(button.dataset.visit)));
+    if (autoDemo) { window.GreenBrushupR1?.init(loadVisits, openVisit); window.GreenBrushupR1?.render(state.visits); }
     if (state.visitTab === 'rules') await loadVisitRules();
   }
 
