@@ -1,0 +1,202 @@
+name: DPRO GREEN R1.1 DEMO calendar readability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dpro-green-owner-brushup-r11.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: green-owner-brushup-r1
+  cancel-in-progress: false
+jobs:
+  qa-and-apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated browser QA
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Guard source, patch, test and apply
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          export GREEN_TEST_DIR="$work"
+          cat > "$work/build.py" <<'GREEN_R11_PAYLOAD'
+          from pathlib import Path
+          import subprocess, os
+          for p,sha in {'owner.html':'045ad2409c607932eeb85ce9663b2d5947e7f19f','green-owner-brushup-r1.js':'ba10089cb3b029e41e56c4b90de9a0cf35a3c97d','green-owner-brushup-r1.css':'bde3c43ebda127233772fa17afd8dfede38b9e97'}.items():
+              assert subprocess.check_output(['git','hash-object',p],text=True).strip()==sha, 'SOURCE CHANGED: '+p
+          p=Path('owner.html');s=p.read_text(encoding='utf-8')
+          for file in ['green-owner-brushup-r1.js','green-owner-brushup-r1.css']:
+              old=file+'?v=20261203';new=file+'?v=GREEN-R1.1-20261203';assert s.count(old)==1;s=s.replace(old,new,1)
+          p.write_text(s,encoding='utf-8')
+          GREEN_R11_PAYLOAD
+          cat > "$work/green-owner-brushup-r1.js" <<'GREEN_R11_PAYLOAD'
+          /* GREEN R1: UI only; no new network calls or mutation API. */
+          (() => {
+            'use strict';
+            const q = s => document.querySelector(s);
+            const iso = d => d.toISOString().slice(0,10);
+            const parse = s => new Date(s+'T00:00:00Z');
+            const add = (s,n) => {const d=parse(s);d.setUTCDate(d.getUTCDate()+n);return iso(d);};
+            const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+            function range(s,mode) {
+              const d=parse(s);
+              if(mode==='day') return [s,s];
+              if(mode==='week'){const start=add(s,-((d.getUTCDay()+6)%7));return [start,add(start,6)];}
+              const start=iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)));
+              return [start,iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)))];
+            }
+            function step(s,mode,n){if(mode!=='month')return add(s,n*(mode==='week'?7:1));const d=parse(s);return iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,1)));}
+            const enabled = new URLSearchParams(location.search).get('demo')==='1' && window.GREEN_CONFIG?.FACILITY_CODE==='dpro_green_rental_demo';
+            if(!enabled)return;
+            document.documentElement.classList.add('green-brushup-demo');
+            let mode='list', anchor=today(), items=[], load, open, requestRange='';
+            const node=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e;};
+            function refresh(){const [a,b]=range(anchor,mode);q('#visit-from').value=a;q('#visit-to').value=b;requestRange=a+'|'+b;items=[];draw(true);return Promise.resolve().then(load).catch(()=>{const host=q('#green-r1-grid');if(host){host.replaceChildren(node('p','巡回予定を取得できませんでした。再読込してください。'));}});}
+            function draw(loading=false){const host=q('#green-r1-grid');if(!host)return;host.hidden=mode==='list';host.replaceChildren();if(mode==='list')return;
+              const [a,b]=range(anchor,mode);const activeRange=q('#visit-from').value+'|'+q('#visit-to').value;
+              if(loading||activeRange!==requestRange||requestRange!==a+'|'+b){host.append(node('p','対象期間の巡回予定を読み込んでいます。'));return;}
+              const header=node('div',undefined,'green-r1-period');
+              const dates=node('div',undefined,'green-r1-period-dates');dates.append(node('small',mode==='day'?'日表示':mode==='week'?'週表示':'月表示'),node('h3',a===b?a.replaceAll('-','/'):a.replaceAll('-','/')+' 〜 '+b.replaceAll('-','/')));header.append(dates,node('strong',items.length+'件','green-r1-count'));host.append(header);
+              const grid=node('div',undefined,'green-r1-days '+(mode==='day'?'single':mode));
+              if(mode==='month'){for(let i=0;i<(parse(a).getUTCDay()+6)%7;i++){const pad=node('div',undefined,'green-r1-pad');pad.setAttribute('aria-hidden','true');grid.append(pad);}}
+              for(let day=a;day<=b;day=add(day,1)){
+                const matches=items.filter(x=>String(x.planned_date).slice(0,10)===day);
+                const cell=node('section',undefined,'green-r1-day');const heading=node('h4',day.slice(5).replace('-','/')+'（'+['日','月','火','水','木','金','土'][parse(day).getUTCDay()]+'） '+matches.length+'件');if(day===today())cell.classList.add('is-today');if([0,6].includes(parse(day).getUTCDay()))cell.classList.add('is-weekend');cell.append(heading);
+                for(const item of matches){const btn=node('button',[item.planned_time_from?String(item.planned_time_from).slice(0,5):'時間未定',item.customer?.company_name||item.customer?.contact_name||'顧客',item.site?.site_name||'',item.planned_work||'定期巡回'].filter(Boolean).join(' ／ '),'green-r1-event');btn.type='button';btn.addEventListener('click',()=>open(item.id));cell.append(btn);}
+                if(!matches.length)cell.append(node('small','予定なし'));grid.append(cell);
+              }host.append(grid);
+            }
+            function init(loadFn,openFn){load=loadFn;open=openFn;if(q('#green-r1-controls'))return;
+              const area=q('[data-visit-panel="schedules"]');if(!area)return;
+              const controls=node('div',undefined,'green-r1-controls');controls.id='green-r1-controls';
+              const group=node('div',undefined,'green-r1-modes');group.setAttribute('role','group');group.setAttribute('aria-label','表示形式');
+              const nav=node('div',undefined,'green-r1-nav');nav.setAttribute('role','group');nav.setAttribute('aria-label','日付移動');nav.hidden=true;
+              for(const [key,label] of [['list','一覧'],['day','日'],['week','週'],['month','月']]){const btn=node('button',label,'btn btn--secondary btn--small');btn.type='button';btn.dataset.greenMode=key;btn.setAttribute('aria-pressed',String(key===mode));btn.onclick=()=>{mode=key;controls.querySelectorAll('[data-green-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.greenMode===mode)));nav.hidden=mode==='list';if(mode==='list'){draw();return;}anchor=q('#visit-from').value||today();refresh();};group.append(btn);}
+              for(const [label,n] of [['前',-1],['今日',0],['次',1]]){const b=node('button',label,'btn btn--secondary btn--small');b.type='button';b.onclick=()=>{if(mode==='list')return;anchor=n?step(anchor,mode,n):today();refresh();};nav.append(b);}
+              const hint=node('small','予定を押すと訪問詳細を開きます。','green-r1-hint');controls.append(group,nav,hint);
+              const host=node('div');host.id='green-r1-grid';host.hidden=true;area.prepend(controls,host);
+            }
+            function render(data){items=Array.isArray(data)?data:[];if(mode!=='list'){const a=q('#visit-from').value,b=q('#visit-to').value;const r=range(anchor,mode);if(a!==r[0]||b!==r[1]){mode='list';const nav=q('.green-r1-nav');if(nav)nav.hidden=true;q('#green-r1-controls')?.querySelectorAll('[data-green-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.greenMode==='list')));}}draw();}
+            function view(v,go){let b=q('#green-r1-back');if(!b){b=node('button','ダッシュボードへ戻る','btn btn--secondary btn--small');b.type='button';b.id='green-r1-back';b.onclick=()=>go('dashboard');q('.owner-top-actions')?.prepend(b);}b.hidden=v==='dashboard';}
+            function moveGuide(){const l=q('#dpro-guide-launcher'),bottom=q('.owner-side-bottom');if(l&&bottom&&l.parentElement!==bottom)bottom.append(l);}
+            new MutationObserver(moveGuide).observe(document.body,{childList:true,subtree:true});moveGuide();
+            window.GreenBrushupR1=Object.freeze({init,render,view});
+          })();
+          GREEN_R11_PAYLOAD
+          cat > "$work/green-owner-brushup-r1.css" <<'GREEN_R11_PAYLOAD'
+          /* GREEN R1: explicitly scoped to configured public DEMO */
+          .green-brushup-demo .owner-main{padding:clamp(14px,2vw,26px)}
+          .green-brushup-demo .owner-topbar{min-height:62px;padding:10px 20px}
+          .green-brushup-demo .owner-heading{margin-bottom:14px}
+          .green-brushup-demo .owner-heading h2{font-size:clamp(24px,2.5vw,32px)}
+          .green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+          .green-brushup-demo .owner-stat{padding:14px;min-width:0;overflow-wrap:anywhere;text-align:left}
+          .green-brushup-demo .owner-stat strong{font-size:30px;line-height:1.2}
+          .green-brushup-demo .owner-sidebar{overflow-y:auto}
+          .green-brushup-demo #dpro-guide-launcher{position:static!important;inset:auto!important;transform:none!important;width:100%;box-shadow:none;margin:0;justify-content:flex-start}
+          .green-brushup-demo .green-r1-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+          .green-brushup-demo .green-r1-controls [aria-pressed=true]{background:#17613d;color:#fff}
+          .green-brushup-demo .green-r1-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:10px 0 18px}
+          .green-brushup-demo .green-r1-days.single{grid-template-columns:1fr}
+          .green-brushup-demo .green-r1-day{min-width:0;border:1px solid #cdded3;border-radius:8px;padding:8px;background:white}
+          .green-brushup-demo .green-r1-day h4{font-size:13px;margin:0 0 6px}
+          .green-brushup-demo .green-r1-event{display:block;width:100%;text-align:left;padding:6px;margin:4px 0;border:1px solid #c3d8ca;border-radius:6px;background:#eef8f0;color:#17462b;overflow-wrap:anywhere;cursor:pointer}
+          .green-brushup-demo #green-r1-back[hidden],.green-brushup-demo #green-r1-grid[hidden]{display:none!important}
+          @media(max-width:1100px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:repeat(3,minmax(0,1fr))}}
+          @media(max-width:600px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:1fr}.green-brushup-demo .owner-topbar{padding:8px}.green-brushup-demo .owner-topbar h1{font-size:18px}.green-brushup-demo .owner-top-actions{gap:4px}.green-brushup-demo .owner-stat strong{font-size:26px}}
+          @media(max-width:1100px){.green-brushup-demo .green-r1-pad{display:none}}
+
+          /* R1.1: independent control groups and readable responsive calendar. */
+          .green-brushup-demo .green-r1-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 12px;padding:12px 14px;border:1px solid #d3e2d9;border-radius:14px;background:#fff;box-sizing:border-box}
+          .green-brushup-demo .green-r1-modes,.green-brushup-demo .green-r1-nav{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}
+          .green-brushup-demo .green-r1-nav[hidden]{display:none!important}
+          .green-brushup-demo .green-r1-modes{padding:4px;border-radius:12px;background:#eef4f0}
+          .green-brushup-demo .green-r1-controls button{appearance:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;min-width:58px;padding:8px 15px;border:1px solid #c6d8cc;border-radius:9px;background:#fff;color:#194d35;font-family:inherit;font-size:16px;font-weight:700;line-height:1.3;white-space:nowrap;cursor:pointer;box-shadow:none}
+          .green-brushup-demo .green-r1-modes button{border-color:transparent;background:transparent}
+          .green-brushup-demo .green-r1-controls button[aria-pressed=true]{background:#1c6246;color:white;border-color:#1c6246}
+          .green-brushup-demo .green-r1-controls button:hover:not([aria-pressed=true]){background:#e3f0e7}
+          .green-brushup-demo .green-r1-controls button:focus-visible,.green-brushup-demo .green-r1-event:focus-visible{outline:3px solid #177950;outline-offset:2px}
+          .green-brushup-demo .green-r1-hint{flex-basis:100%;font-size:13px;line-height:1.5;color:#557365}
+          .green-brushup-demo #green-r1-grid{box-sizing:border-box;padding:14px;border:1px solid #d3e2d9;border-radius:14px;background:#fff;margin-bottom:16px;min-width:0}
+          .green-brushup-demo .green-r1-period{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:0 0 12px;border-bottom:1px solid #e0ebe4}
+          .green-brushup-demo .green-r1-period-dates{min-width:0}
+          .green-brushup-demo .green-r1-period small{color:#537767;font-size:13px;font-weight:700}
+          .green-brushup-demo .green-r1-period h3{font-size:clamp(17px,2vw,23px);line-height:1.4;margin:3px 0 0;overflow-wrap:anywhere;color:#173f2d}
+          .green-brushup-demo .green-r1-count{font-size:17px;padding:6px 13px;background:#e9f4ec;color:#175138;border-radius:999px;white-space:nowrap}
+          .green-brushup-demo .green-r1-days{grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin:12px 0 0}
+          .green-brushup-demo .green-r1-days.single{grid-template-columns:1fr}
+          .green-brushup-demo .green-r1-day{border-radius:10px;padding:10px;min-height:100px;background:#fafcfb}
+          .green-brushup-demo .green-r1-day.is-today{border:2px solid #27805a;background:#f0faf3}
+          .green-brushup-demo .green-r1-day.is-weekend{background:#f3f6f5}
+          .green-brushup-demo .green-r1-day h4{font-size:14px;line-height:1.4;margin:0 0 9px;color:#254e3a;overflow-wrap:anywhere}
+          .green-brushup-demo .green-r1-day small{font-size:13px;color:#64766e}
+          .green-brushup-demo .green-r1-event{min-height:44px;line-height:1.5;font-size:14px;font-family:inherit;font-weight:600;padding:8px;border-left:3px solid #39865f;background:#edf7ef;white-space:normal}
+          @media(max-width:1350px){.green-brushup-demo .green-r1-days{grid-template-columns:repeat(3,minmax(0,1fr))}.green-brushup-demo .green-r1-pad{display:none}.green-brushup-demo .green-r1-days.single{grid-template-columns:1fr}}
+          @media(max-width:760px){.green-brushup-demo .green-r1-controls{padding:10px;gap:9px}.green-brushup-demo .green-r1-modes,.green-brushup-demo .green-r1-nav{width:100%;flex-wrap:nowrap}.green-brushup-demo .green-r1-controls button{min-width:0;flex:1;padding:8px 4px}.green-brushup-demo .green-r1-days{grid-template-columns:1fr}.green-brushup-demo #green-r1-grid{padding:10px}.green-brushup-demo .green-r1-day{min-height:0}}
+          GREEN_R11_PAYLOAD
+          cat > "$work/test.py" <<'GREEN_R11_PAYLOAD'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          from datetime import date
+          import os
+          root=Path(os.environ.get('GREEN_TEST_DIR','.'))
+          with sync_playwright() as p:
+              browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None, args=['--no-sandbox'])
+              page=browser.new_page(viewport={'width':1280,'height':800})
+              errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
+              fixture=root/"green-r1-fixture.html";fixture.write_text('<html><body><div class="owner-top-actions"></div><div class="owner-side-bottom"></div><div data-visit-panel="schedules"><input id="visit-from" type="date" value="2026-12-03"><input id="visit-to" type="date" value="2026-12-17"></div><script>window.GREEN_CONFIG={FACILITY_CODE:\'dpro_green_rental_demo\'}</script></body></html>',encoding="utf-8")
+              url=fixture.resolve().as_uri()
+              page.goto(url+'?demo=1'); page.add_style_tag(path=str(root/'green-owner-brushup-r1.css'));page.add_script_tag(path=str(root/'green-owner-brushup-r1.js'))
+              page.evaluate('''()=>{window.calls=0;window.opened='';window.go='';GreenBrushupR1.init(()=>{calls++;const d=document.querySelector('#visit-from').value;GreenBrushupR1.render([{id:'QA-1',planned_date:d,planned_time_from:'09:00:00',customer:{company_name:'架空顧客'},site:{site_name:'架空拠点'}}]);},id=>opened=id);GreenBrushupR1.view('visits',v=>go=v)}''')
+              assert page.locator('#green-r1-grid').is_hidden()
+              page.get_by_role('button',name='週',exact=True).click();page.wait_for_function('calls===1');assert page.locator('#visit-from').input_value()=='2026-11-30';assert page.locator('#visit-to').input_value()=='2026-12-06';assert page.locator('.green-r1-day').count()==7
+              page.locator('.green-r1-event').click();assert page.evaluate('opened')=='QA-1'
+              assert page.locator('.green-r1-modes').count()==1 and page.locator('.green-r1-nav').is_visible()
+              assert page.locator('.green-r1-period h3').inner_text()=='2026/11/30 〜 2026/12/06'
+              assert page.locator('.green-r1-count').inner_text()=='1件'
+              assert page.get_by_role('button',name='週',exact=True).bounding_box()['height']>=44
+              for width in [390,820,1600]:
+                  page.set_viewport_size({'width':width,'height':900})
+                  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                  for element in page.locator('.green-r1-controls button:visible').all():
+                      box=element.bounding_box();assert box['x']>=0 and box['x']+box['width']<=width+1
+              page.set_viewport_size({'width':1280,'height':900})
+              page.get_by_role('button',name='次',exact=True).click();page.wait_for_function('calls===2');assert page.locator('#visit-from').input_value()=='2026-12-07'
+              page.get_by_role('button',name='月',exact=True).click();page.wait_for_function('calls===3');assert page.locator('#visit-from').input_value()=='2026-12-01';assert page.locator('#visit-to').input_value()=='2026-12-31';assert page.locator('.green-r1-day').count()==31
+              page.get_by_role('button',name='日',exact=True).click();page.wait_for_function('calls===4');assert page.locator('.green-r1-day').count()==1
+              page.get_by_role('button',name='一覧',exact=True).click();assert page.locator('#green-r1-grid').is_hidden()
+              page.get_by_role('button',name='ダッシュボードへ戻る').click();assert page.evaluate('go')=='dashboard'
+              page.evaluate("()=>{const b=document.createElement('button');b.id='dpro-guide-launcher';document.body.append(b)}");page.wait_for_function("document.querySelector('.owner-side-bottom #dpro-guide-launcher')!==null")
+              page.goto(url);page.add_script_tag(path=str(root/'green-owner-brushup-r1.js'));assert page.evaluate('typeof window.GreenBrushupR1')=='undefined';assert not errors,errors
+              browser.close()
+          print('PASS: synthetic browser, list/week/month/day/navigation/detail/back/guide/non-demo isolation; no live API')
+          GREEN_R11_PAYLOAD
+          python "$work/build.py"
+          cp "$work/green-owner-brushup-r1.js" "$work/green-owner-brushup-r1.css" .
+          node --check green-owner-brushup-r1.js
+          python "$work/test.py"
+          git diff --check
+          git add -- owner.html green-owner-brushup-r1.js green-owner-brushup-r1.css
+          python - <<'CHECK'
+          import subprocess
+          actual=set(subprocess.check_output(['git','diff','--cached','--name-only'],text=True).splitlines())
+          assert actual == {'owner.html','green-owner-brushup-r1.js','green-owner-brushup-r1.css'},actual
+          CHECK
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'GREEN R1.1: improve DEMO calendar readability'
+          git push origin HEAD:main
