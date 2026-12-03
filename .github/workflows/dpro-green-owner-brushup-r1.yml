@@ -1,0 +1,190 @@
+name: DPRO GREEN R1 DEMO owner brushup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dpro-green-owner-brushup-r1.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: green-owner-brushup-r1
+  cancel-in-progress: false
+jobs:
+  qa-and-apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated browser QA
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Guard source, patch, test and apply
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          export GREEN_TEST_DIR="$work"
+          cat > "$work/build.py" <<'GREEN_R1_PAYLOAD'
+          from pathlib import Path
+          import subprocess
+          from tempfile import TemporaryDirectory
+          root=Path('.')
+          for path,sha in {'owner.html':'1fbb8cc27b80f335b6cabff18d93c636ae6327b2','owner.js':'f435e111ad4c20a27e05f619b6beac31fa2e17af','owner.css':'0'}.items():
+              if sha=='0': continue
+              actual=subprocess.check_output(['git','hash-object',path],text=True).strip()
+              if actual!=sha: raise SystemExit(f'SOURCE CHANGED: {path} {actual}; no commit')
+          for name in ['green-owner-brushup-r1.js','green-owner-brushup-r1.css']:
+              if Path(name).exists(): raise SystemExit(f'Existing {name}; stop')
+          def replace(s,a,b):
+              if s.count(a)!=1: raise SystemExit('Anchor mismatch: '+a[:100])
+              return s.replace(a,b,1)
+          h=Path('owner.html').read_text(encoding='utf-8');j=Path('owner.js').read_text(encoding='utf-8')
+          h=replace(h,'  <link rel="stylesheet" href="green-integrations-r04.css?v=20261020">','  <link rel="stylesheet" href="green-integrations-r04.css?v=20261020">\n  <link rel="stylesheet" href="green-owner-brushup-r1.css?v=20261203">')
+          h=replace(h,'  <script src="owner.js?v=GREEN-EVG-OWNER-R1.9.3-20260922"></script>','  <script src="green-owner-brushup-r1.js?v=20261203"></script>\n  <script src="owner.js?v=GREEN-BRUSHUP-R1-20261203"></script>')
+          j=replace(j,'    state.currentView = view;','    state.currentView = view;\n    if (autoDemo) window.GreenBrushupR1?.view(view, loadView);')
+          j=replace(j,'["本日の巡回", counts.todayVisits, "dashboard", "GREEN-7で本格連携"]','["本日の巡回", counts.todayVisits, autoDemo ? "visits" : "dashboard", autoDemo ? "本日の訪問予定を確認" : "GREEN-7で本格連携"]')
+          j=replace(j,'["巡回未完了", counts.unfinishedVisits, "dashboard", "本日の未完了"]','["巡回未完了", counts.unfinishedVisits, autoDemo ? "visits" : "dashboard", "本日の未完了"]')
+          a='    $$(\'[data-go]\', $("#dashboard-stats")).forEach((button) => button.addEventListener("click", () => loadView(button.dataset.go)));'
+          b='''    $$('[data-go]', $("#dashboard-stats")).forEach((button) => button.addEventListener("click", () => {
+                if (autoDemo && button.dataset.go === 'visits') {
+                  const day = String(result.data.today).slice(0,10);
+                  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(day)) {
+                    $('#visit-from').value=day; $('#visit-to').value=day;
+                    $('#visit-status').value=''; $('#visit-staff').value=''; $('#visit-search').value='';
+                    if (state.visitTab !== 'schedules') { setVisitTab('schedules'); }
+                  }
+                }
+                return loadView(button.dataset.go);
+              }));'''
+          j=replace(j,a,b)
+          j=replace(j,"    state.visits = result.data.items || [];","    if (autoDemo && (from !== $('#visit-from').value || to !== $('#visit-to').value)) return;\n    state.visits = result.data.items || [];")
+          j=replace(j,"    if (state.visitTab === 'rules') await loadVisitRules();","    if (autoDemo) { window.GreenBrushupR1?.init(loadVisits, openVisit); window.GreenBrushupR1?.render(state.visits); }\n    if (state.visitTab === 'rules') await loadVisitRules();")
+          Path('owner.html').write_text(h,encoding='utf-8');Path('owner.js').write_text(j,encoding='utf-8')
+          GREEN_R1_PAYLOAD
+          cat > "$work/green-owner-brushup-r1.js" <<'GREEN_R1_PAYLOAD'
+          /* GREEN R1: UI only; no new network calls or mutation API. */
+          (() => {
+            'use strict';
+            const q = s => document.querySelector(s);
+            const iso = d => d.toISOString().slice(0,10);
+            const parse = s => new Date(s+'T00:00:00Z');
+            const add = (s,n) => {const d=parse(s);d.setUTCDate(d.getUTCDate()+n);return iso(d);};
+            const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+            function range(s,mode) {
+              const d=parse(s);
+              if(mode==='day') return [s,s];
+              if(mode==='week'){const start=add(s,-((d.getUTCDay()+6)%7));return [start,add(start,6)];}
+              const start=iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)));
+              return [start,iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)))];
+            }
+            function step(s,mode,n){if(mode!=='month')return add(s,n*(mode==='week'?7:1));const d=parse(s);return iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,1)));}
+            const enabled = new URLSearchParams(location.search).get('demo')==='1' && window.GREEN_CONFIG?.FACILITY_CODE==='dpro_green_rental_demo';
+            if(!enabled)return;
+            document.documentElement.classList.add('green-brushup-demo');
+            let mode='list', anchor=today(), items=[], load, open, requestRange='';
+            const node=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e;};
+            function refresh(){const [a,b]=range(anchor,mode);q('#visit-from').value=a;q('#visit-to').value=b;requestRange=a+'|'+b;items=[];draw(true);return Promise.resolve().then(load).catch(()=>{const host=q('#green-r1-grid');if(host){host.replaceChildren(node('p','巡回予定を取得できませんでした。再読込してください。'));}});}
+            function draw(loading=false){const host=q('#green-r1-grid');if(!host)return;host.hidden=mode==='list';host.replaceChildren();if(mode==='list')return;
+              const [a,b]=range(anchor,mode);const activeRange=q('#visit-from').value+'|'+q('#visit-to').value;
+              if(loading||activeRange!==requestRange||requestRange!==a+'|'+b){host.append(node('p','対象期間の巡回予定を読み込んでいます。'));return;}
+              host.append(node('h3',a+' 〜 '+b+' ／ '+items.length+'件'));
+              const grid=node('div',undefined,'green-r1-days '+(mode==='day'?'single':''));
+              if(mode==='month'){for(let i=0;i<(parse(a).getUTCDay()+6)%7;i++){const pad=node('div',undefined,'green-r1-pad');pad.setAttribute('aria-hidden','true');grid.append(pad);}}
+              for(let day=a;day<=b;day=add(day,1)){
+                const matches=items.filter(x=>String(x.planned_date).slice(0,10)===day);
+                const cell=node('section',undefined,'green-r1-day');const heading=node('h4',day.slice(5).replace('-','/')+'（'+['日','月','火','水','木','金','土'][parse(day).getUTCDay()]+'） '+matches.length+'件');cell.append(heading);
+                for(const item of matches){const btn=node('button',[item.planned_time_from?String(item.planned_time_from).slice(0,5):'時間未定',item.customer?.company_name||item.customer?.contact_name||'顧客',item.site?.site_name||'',item.planned_work||'定期巡回'].filter(Boolean).join(' ／ '),'green-r1-event');btn.type='button';btn.addEventListener('click',()=>open(item.id));cell.append(btn);}
+                if(!matches.length)cell.append(node('small','予定なし'));grid.append(cell);
+              }host.append(grid);
+            }
+            function init(loadFn,openFn){load=loadFn;open=openFn;if(q('#green-r1-controls'))return;
+              const area=q('[data-visit-panel="schedules"]');if(!area)return;
+              const controls=node('div',undefined,'green-r1-controls');controls.id='green-r1-controls';
+              for(const [key,label] of [['list','一覧'],['day','日'],['week','週'],['month','月']]){const btn=node('button',label,'btn btn--secondary btn--small');btn.type='button';btn.dataset.greenMode=key;btn.setAttribute('aria-pressed',String(key===mode));btn.onclick=()=>{mode=key;controls.querySelectorAll('[data-green-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.greenMode===mode)));if(mode==='list'){draw();return;}anchor=q('#visit-from').value||today();refresh();};controls.append(btn);}
+              for(const [label,n] of [['前',-1],['今日',0],['次',1]]){const b=node('button',label,'btn btn--secondary btn--small');b.type='button';b.onclick=()=>{if(mode==='list')return;anchor=n?step(anchor,mode,n):today();refresh();};controls.append(b);}
+              const hint=node('small','カレンダーは既存の巡回予定と同じデータです。予定を押すと詳細が開きます。');controls.append(hint);
+              const host=node('div');host.id='green-r1-grid';host.hidden=true;area.prepend(controls,host);
+            }
+            function render(data){items=Array.isArray(data)?data:[];if(mode!=='list'){const a=q('#visit-from').value,b=q('#visit-to').value;const r=range(anchor,mode);if(a!==r[0]||b!==r[1]){mode='list';q('#green-r1-controls')?.querySelectorAll('[data-green-mode]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.greenMode==='list')));}}draw();}
+            function view(v,go){let b=q('#green-r1-back');if(!b){b=node('button','ダッシュボードへ戻る','btn btn--secondary btn--small');b.type='button';b.id='green-r1-back';b.onclick=()=>go('dashboard');q('.owner-top-actions')?.prepend(b);}b.hidden=v==='dashboard';}
+            function moveGuide(){const l=q('#dpro-guide-launcher'),bottom=q('.owner-side-bottom');if(l&&bottom&&l.parentElement!==bottom)bottom.append(l);}
+            new MutationObserver(moveGuide).observe(document.body,{childList:true,subtree:true});moveGuide();
+            window.GreenBrushupR1=Object.freeze({init,render,view});
+          })();
+          GREEN_R1_PAYLOAD
+          cat > "$work/green-owner-brushup-r1.css" <<'GREEN_R1_PAYLOAD'
+          /* GREEN R1: explicitly scoped to configured public DEMO */
+          .green-brushup-demo .owner-main{padding:clamp(14px,2vw,26px)}
+          .green-brushup-demo .owner-topbar{min-height:62px;padding:10px 20px}
+          .green-brushup-demo .owner-heading{margin-bottom:14px}
+          .green-brushup-demo .owner-heading h2{font-size:clamp(24px,2.5vw,32px)}
+          .green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+          .green-brushup-demo .owner-stat{padding:14px;min-width:0;overflow-wrap:anywhere;text-align:left}
+          .green-brushup-demo .owner-stat strong{font-size:30px;line-height:1.2}
+          .green-brushup-demo .owner-sidebar{overflow-y:auto}
+          .green-brushup-demo #dpro-guide-launcher{position:static!important;inset:auto!important;transform:none!important;width:100%;box-shadow:none;margin:0;justify-content:flex-start}
+          .green-brushup-demo .green-r1-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+          .green-brushup-demo .green-r1-controls [aria-pressed=true]{background:#17613d;color:#fff}
+          .green-brushup-demo .green-r1-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:10px 0 18px}
+          .green-brushup-demo .green-r1-days.single{grid-template-columns:1fr}
+          .green-brushup-demo .green-r1-day{min-width:0;border:1px solid #cdded3;border-radius:8px;padding:8px;background:white}
+          .green-brushup-demo .green-r1-day h4{font-size:13px;margin:0 0 6px}
+          .green-brushup-demo .green-r1-event{display:block;width:100%;text-align:left;padding:6px;margin:4px 0;border:1px solid #c3d8ca;border-radius:6px;background:#eef8f0;color:#17462b;overflow-wrap:anywhere;cursor:pointer}
+          .green-brushup-demo #green-r1-back[hidden],.green-brushup-demo #green-r1-grid[hidden]{display:none!important}
+          @media(max-width:1100px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:repeat(3,minmax(0,1fr))}}
+          @media(max-width:600px){.green-brushup-demo .owner-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.green-brushup-demo .green-r1-days{grid-template-columns:1fr}.green-brushup-demo .owner-topbar{padding:8px}.green-brushup-demo .owner-topbar h1{font-size:18px}.green-brushup-demo .owner-top-actions{gap:4px}.green-brushup-demo .owner-stat strong{font-size:26px}}
+          @media(max-width:1100px){.green-brushup-demo .green-r1-pad{display:none}}
+          GREEN_R1_PAYLOAD
+          cat > "$work/test.py" <<'GREEN_R1_PAYLOAD'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          from datetime import date
+          import os
+          root=Path(os.environ.get('GREEN_TEST_DIR','.'))
+          with sync_playwright() as p:
+              browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None, args=['--no-sandbox'])
+              page=browser.new_page(viewport={'width':1280,'height':800})
+              errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
+              fixture=root/"green-r1-fixture.html";fixture.write_text('<html><body><div class="owner-top-actions"></div><div class="owner-side-bottom"></div><div data-visit-panel="schedules"><input id="visit-from" type="date" value="2026-12-03"><input id="visit-to" type="date" value="2026-12-17"></div><script>window.GREEN_CONFIG={FACILITY_CODE:\'dpro_green_rental_demo\'}</script></body></html>',encoding="utf-8")
+              url=fixture.resolve().as_uri()
+              page.goto(url+'?demo=1'); page.add_style_tag(path=str(root/'green-owner-brushup-r1.css'));page.add_script_tag(path=str(root/'green-owner-brushup-r1.js'))
+              page.evaluate('''()=>{window.calls=0;window.opened='';window.go='';GreenBrushupR1.init(()=>{calls++;const d=document.querySelector('#visit-from').value;GreenBrushupR1.render([{id:'QA-1',planned_date:d,planned_time_from:'09:00:00',customer:{company_name:'架空顧客'},site:{site_name:'架空拠点'}}]);},id=>opened=id);GreenBrushupR1.view('visits',v=>go=v)}''')
+              assert page.locator('#green-r1-grid').is_hidden()
+              page.get_by_role('button',name='週',exact=True).click();page.wait_for_function('calls===1');assert page.locator('#visit-from').input_value()=='2026-11-30';assert page.locator('#visit-to').input_value()=='2026-12-06';assert page.locator('.green-r1-day').count()==7
+              page.locator('.green-r1-event').click();assert page.evaluate('opened')=='QA-1'
+              page.get_by_role('button',name='次',exact=True).click();page.wait_for_function('calls===2');assert page.locator('#visit-from').input_value()=='2026-12-07'
+              page.get_by_role('button',name='月',exact=True).click();page.wait_for_function('calls===3');assert page.locator('#visit-from').input_value()=='2026-12-01';assert page.locator('#visit-to').input_value()=='2026-12-31';assert page.locator('.green-r1-day').count()==31
+              page.get_by_role('button',name='日',exact=True).click();page.wait_for_function('calls===4');assert page.locator('.green-r1-day').count()==1
+              page.get_by_role('button',name='一覧',exact=True).click();assert page.locator('#green-r1-grid').is_hidden()
+              page.get_by_role('button',name='ダッシュボードへ戻る').click();assert page.evaluate('go')=='dashboard'
+              page.evaluate("()=>{const b=document.createElement('button');b.id='dpro-guide-launcher';document.body.append(b)}");page.wait_for_function("document.querySelector('.owner-side-bottom #dpro-guide-launcher')!==null")
+              page.goto(url);page.add_script_tag(path=str(root/'green-owner-brushup-r1.js'));assert page.evaluate('typeof window.GreenBrushupR1')=='undefined';assert not errors,errors
+              browser.close()
+          print('PASS: synthetic browser, list/week/month/day/navigation/detail/back/guide/non-demo isolation; no live API')
+          GREEN_R1_PAYLOAD
+          python "$work/build.py"
+          cp "$work/green-owner-brushup-r1.js" "$work/green-owner-brushup-r1.css" .
+          node --check owner.js
+          node --check green-owner-brushup-r1.js
+          python "$work/test.py"
+          git diff --check
+          # Explicit allowlist: no production worker, DB, config, or shared product site edits.
+          git add -- owner.html owner.js green-owner-brushup-r1.js green-owner-brushup-r1.css
+          python - <<'CHECK'
+          import subprocess
+          actual=set(subprocess.check_output(['git','diff','--cached','--name-only'],text=True).splitlines())
+          assert actual == {'owner.html','owner.js','green-owner-brushup-r1.js','green-owner-brushup-r1.css'},actual
+          CHECK
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'GREEN R1: explicit DEMO visit calendar and owner navigation'
+          git push origin HEAD:main
