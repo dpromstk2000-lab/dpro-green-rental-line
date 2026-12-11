@@ -26,8 +26,8 @@
     document.body.append(dialog);
     launcher.addEventListener('click',()=>{dialog.querySelector('[data-status]').textContent='';dialog.querySelector('[data-tutorial-label]').textContent=onDemoPage()&&key!=='contact'?'この画面で開始（安全確認後）':'公開DEMOを別タブで開く ↗';if(!dialog.open)dialog.showModal()});
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}});dialog.addEventListener('close',()=>{if(!origin)generation++;if(visible(launcher))launcher.focus({preventScroll:true})});
-    dialog.querySelector('[data-guide]').onclick=()=>{newTab('guide-center.html?role='+key);dialog.close()};
-    dialog.querySelector('[data-print]').onclick=()=>{newTab('support-print-green.html?role='+key);dialog.close()};
+    dialog.querySelector('[data-guide]').onclick=()=>{newTab('guide-center.html?role='+key+'&v=R13C-DOCFIX1');dialog.close()};
+    dialog.querySelector('[data-print]').onclick=()=>{newTab('support-print-green.html?role='+key+'&v=R13C-DOCFIX1');dialog.close()};
     dialog.querySelector('[data-tutorial]').onclick=()=>{if(onDemoPage()&&key!=='contact'){start()}else{newTab(demoPage());dialog.close()}};
     document.addEventListener('click',e=>{if(origin&&!internal&&!e.target.closest('.dpro-guide-card')&&e.target.closest('[data-view],[data-tab],#logout-button,#staff-logout,#ipad-logout,#logout,#board-reload,#staff-reload,#staff-today-button'))finish(false)},true);
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&card&&!dialog.open){e.preventDefault();finish(true)}});

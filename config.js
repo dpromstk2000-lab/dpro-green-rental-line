@@ -92,7 +92,7 @@ window.DPRO_CUSTOMER_HERO_CONFIG = window.GREEN_CONFIG.CUSTOMER_HERO;
     }
     if (!document.querySelector('script[data-dpro-tutorial-green]')) {
       const script = document.createElement("script");
-      script.src = "dpro-tutorial-green.js?v=GREEN-R13C-20261211";
+      script.src = "dpro-tutorial-green.js?v=GREEN-R13C-DOCFIX1-20261211";
       script.defer = true;
       script.dataset.dproTutorialGreen = "R3";
       document.head.append(script);
