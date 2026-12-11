@@ -1,0 +1,137 @@
+name: DPRO GREEN R13C isolated support QA
+on:
+  push:
+    branches: [green-r13c-qa]
+    paths:
+      - '.github/workflows/dpro-green-r13c-support-qa.yml'
+      - 'config.js'
+      - 'dpro-tutorial-green.*'
+      - 'dpro-tutorial-content-green.json'
+      - 'guide-center.*'
+      - 'support-print-green.html'
+permissions:
+  contents: read
+jobs:
+  isolated-support:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and local browser dependencies
+        run: |
+          node --check config.js
+          node --check dpro-tutorial-green.js
+          node --check guide-center.js
+          python -m json.tool dpro-tutorial-content-green.json >/dev/null
+          python -m pip install playwright==1.55.0 PyMuPDF==1.26.4
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          python -m playwright install --with-deps chromium
+      - name: Isolated browser and PDF QA (no live requests or business writes)
+        shell: bash
+        run: |
+          mkdir -p /tmp/green-evidence
+          cat > /tmp/green_r13c_test.py <<'PY_QA'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json,mimetypes,urllib.parse,fitz
+          r=Path.cwd();out=Path('/tmp/green-evidence');out.mkdir(exist_ok=True)
+          root='http://127.0.0.1:8765/dpro-green-rental-line/';api='http://127.0.0.1:8765'
+          roles={'owner':('owner.html','#owner-app','.owner-side-bottom'),'ipad':('owner-ipad.html','#ipad-app','.ipad-actions'),'staff':('staff.html','#staff-app','.staff-bottom-nav'),'member':('member.html','#portal','.portal-nav'),'contact':('contact-green.html','#app','.dc-nav')}
+          res=[];errors=[];reqs=[];blocked=[];safe={'health':True,'tenant':True}
+          def route(rt):
+           u=urllib.parse.urlparse(rt.request.url);m=rt.request.method
+           if rt.request.url.startswith(api+'/api/'):
+            reqs.append([m,u.path]);h={'ok':True,'facilityCode':'dpro_green_rental_demo','environment':'demo','productionGuard':safe['health']} if u.path=='/api/health' else {'ok':True,'data':{'facilityCode':'dpro_green_rental_demo' if safe['tenant'] else 'other'}}
+            if m!='GET':rt.abort();return
+            rt.fulfill(status=200,content_type='application/json',headers={'Access-Control-Allow-Origin':'https://dpromstk2000-lab.github.io','Access-Control-Allow-Credentials':'true'},body=json.dumps(h));return
+           if not rt.request.url.startswith(root):blocked.append([m,u.netloc]);rt.abort();return
+           p=r/u.path.split('/dpro-green-rental-line/',1)[1]
+           if p.suffix=='.js' and p.name not in ('config.js','dpro-tutorial-green.js','guide-center.js'):rt.fulfill(status=200,content_type='application/javascript',body='/* business JS suppressed for fixture */');return
+           if p.is_file():
+            b=p.read_bytes()
+            if p.name in ('config.js','dpro-tutorial-green.js','guide-center.js'):b=b.replace(b'https://dpromstk2000-lab.github.io/dpro-green-rental-line/',root.encode()).replace(b'https://dpromstk2000-lab.github.io',b'http://127.0.0.1:8765').replace(b'https://dpro-green-rental-line-api.dpromstk2000.workers.dev',api.encode())
+            rt.fulfill(status=200,content_type=mimetypes.guess_type(p.name)[0] or 'application/octet-stream',body=b)
+           else:rt.fulfill(status=404,body='not found')
+          def run(n,f):
+           try:d=f();res.append([n,'PASS',d]);print('PASS',n,d,flush=True)
+           except Exception as e:res.append([n,'FAIL',str(e)[:300]]);print('FAIL',n,str(e)[:180],flush=True)
+          def setup(p,role,w):
+           page,app,nav=roles[role];p.goto(root+page+'?demo=1',wait_until='domcontentloaded');p.wait_for_selector('#dpro-guide-launcher',state='attached',timeout=5000)
+           p.evaluate('''({app,role,w})=>{document.querySelector(app).hidden=false;document.querySelector(app).classList.remove('dc-hidden');for(const s of ['#login-view','#staff-login-view','#ipad-login','#login-panel','#loginGate','#loginScreen']){let e=document.querySelector(s);if(e)e.hidden=true}if(role==='contact'){for(const e of document.querySelectorAll('body>section'))e.hidden=true}if(role==='owner'){if(w<1000)document.querySelector('#owner-sidebar').classList.add('is-open');document.querySelectorAll('.owner-nav [data-view]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.owner-nav [data-view]').forEach(x=>x.classList.toggle('is-active',x===b));document.querySelectorAll('[data-view-panel]').forEach(x=>x.classList.toggle('is-active',x.dataset.viewPanel===b.dataset.view))});document.querySelector('#owner-menu-button').onclick=()=>document.querySelector('#owner-sidebar').classList.add('is-open')}if(role==='member'){document.querySelectorAll('.portal-nav [data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.portal-nav [data-tab]').forEach(x=>x.classList.toggle('is-active',x===b));document.querySelector('#tab-content').innerHTML='<h2>'+b.textContent+'</h2>'});document.querySelector('.portal-nav [data-tab]').click()}if(role==='contact'&&w<1000){document.querySelector('#sidebar').classList.add('open')}}''',dict(app=app,role=role,w=w))
+           p.locator('#dpro-guide-launcher').scroll_into_view_if_needed(timeout=3000)
+          def popup(p,role,w):
+           setup(p,role,w);b=p.locator('#dpro-guide-launcher');assert b.count()==1;assert p.locator(roles[role][2]).evaluate('(e)=>e.lastElementChild.id')=='dpro-guide-launcher';b.click(timeout=2500);d=p.locator('#dpro-guide-menu');assert d.is_visible();assert d.locator('.dpro-support-grid button').count()==3;cols=d.locator('.dpro-support-grid').evaluate('(e)=>getComputedStyle(e).gridTemplateColumns.split(" ").length');assert cols==(1 if w<=650 else 3);rect=d.bounding_box();assert rect['x']>=0 and rect['x']+rect['width']<=w+1
+           if role=='owner':p.screenshot(path=str(out/f'popup-{w}.png'))
+           p.keyboard.press('Escape');assert not d.is_visible();assert b.evaluate('e=>e===document.activeElement');b.click();d.locator('[data-close]').click();assert not d.is_visible()
+           return f'{cols} columns; one entry; Esc/close/focus'
+          def trans(p,role):
+           for sel in ['[data-guide]','[data-print]']:
+            p.locator('#dpro-guide-launcher').click()
+            with p.expect_popup(timeout=4000) as ev:p.locator('#dpro-guide-menu '+sel).click()
+            q=ev.value;q.wait_for_selector(f'[data-role="{role}"][aria-pressed="true"]',timeout=4000);assert q.evaluate('window.opener===null');q.close()
+           return '2 real popups; role and noopener'
+          def guide(p,role,w):
+           p.goto(root+'guide-center.html?role='+role);p.wait_for_selector(f'[data-role="{role}"][aria-pressed="true"]',timeout=4000);n=p.locator('#toc button').count();assert n>0
+           if w<=650:
+            for v in p.locator('#mobile-select option').evaluate_all('(e)=>e.map(x=>x.value)'):p.locator('#mobile-select').select_option(v);assert p.locator('#article h2').inner_text()
+           else:
+            for b in p.locator('#toc button').all():b.click();assert p.locator('#article h2').inner_text()
+           assert p.locator('#faq-list details').count()>0;assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+           if role=='owner' and w in [1440,320]:p.screenshot(path=str(out/f'guide-{w}.png'))
+           return f'{n} articles + FAQ'
+          def prints(p,role):
+           p.goto(root+'support-print-green.html?role='+role);p.wait_for_selector(f'[data-role="{role}"][aria-pressed="true"]',timeout=4000);p.evaluate('window.pc=0;window.print=()=>window.pc++');counts=[]
+           for i,k in enumerate(['quick','detail'],1):
+            p.locator('#print-'+k).click();assert p.evaluate('window.pc')==i;file=out/f'{role}-{k}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=True);doc=fitz.open(file);counts.append(len(doc));assert all(abs(pg.rect.width-595.28)<2 and abs(pg.rect.height-841.89)<2 and len(pg.get_text().strip())>25 for pg in doc)
+            if k=='quick':assert len(doc)==1
+            else:
+             txt=''.join(pg.get_text().replace('\n','').replace(' ','') for pg in doc)
+             for h in p.locator('#detail-sheet .manual-section h2').all_text_contents():assert h.replace(' ','') in txt,h
+            doc[0].get_pixmap().save(out/f'{role}-{k}-p1.png')
+           return f'print calls 2; PDF pages {counts}'
+          def tour(p,role,w):
+           p.locator('#dpro-guide-launcher').click();p.locator('#dpro-guide-menu [data-tutorial]').click();p.wait_for_selector('.dpro-guide-card',timeout=11000);c=p.locator('.dpro-guide-card');n=int(c.locator('[data-count]').inner_text().split('/')[-1]);over=[]
+           for i in range(n):
+            p.wait_for_function('(i)=>document.querySelector(".dpro-guide-card [data-count]")?.textContent.startsWith(i+" /")',arg=i+1,timeout=3000);a=c.bounding_box();b=p.locator('.dpro-guide-target').bounding_box();assert a and b;assert a['x']>=-1 and a['x']+a['width']<=w+1 and a['y']>=-1 and a['y']+a['height']<=p.viewport_size['height']+1
+            over.append(round(max(0,min(a['x']+a['width'],b['x']+b['width'])-max(a['x'],b['x']))*max(0,min(a['y']+a['height'],b['y']+b['height'])-max(a['y'],b['y']))));
+            if role=='owner' and i==0:p.screenshot(path=str(out/f'tour-{w}.png'))
+            c.locator('[data-next]').click();p.wait_for_timeout(230)
+           assert not c.is_visible();assert max(over)==0,over
+           return f'{n} steps; zero overlap'
+          with sync_playwright() as pw:
+           br=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+           for w in [1440,768,390,320]:
+            ctx=br.new_context(viewport={'width':w,'height':900 if w>=768 else 760},has_touch=w<768,service_workers='block');ctx.route('**/*',route)
+            for role in roles:
+             p=ctx.new_page();p.set_default_timeout(4000);p.on('pageerror',lambda e:errors.append(str(e)));run(f'popup {role} {w}',lambda:popup(p,role,w))
+             if w==1440:run(f'transitions {role}',lambda:trans(p,role))
+             if role!='contact':run(f'tutorial {role} {w}',lambda:tour(p,role,w))
+             p.close();p=ctx.new_page();p.set_default_timeout(4000);run(f'guide {role} {w}',lambda:guide(p,role,w));p.close()
+             if w==1440:p=ctx.new_page();run(f'print {role}',lambda:prints(p,role));p.close()
+            if w==1440:
+             p=ctx.new_page();p.set_default_timeout(5000)
+             def guard(which):
+              setup(p,'owner',w);safe[which]=False
+              try:
+               p.locator('#dpro-guide-launcher').click();p.locator('#dpro-guide-menu [data-tutorial]').click();p.wait_for_function('document.querySelector("[data-status]").textContent.includes("開始しません")',timeout=10000);assert p.locator('.dpro-guide-card').count()==0
+               return 'start denied'
+              finally:safe[which]=True
+             run('health guard',lambda:guard('health'));run('tenant guard',lambda:guard('tenant'));p.close()
+            ctx.close()
+           br.close()
+          (out/'qa.json').write_text(json.dumps(dict(scope='actual HTML/CSS with business scripts suppressed; fixture navigation and server responses; origin constants replaced only in fixture; no live API',results=res,pageerrors=errors,api_requests=reqs,blocked=blocked),ensure_ascii=False,indent=2));print('SUMMARY',len(res),sum(x[1]=='PASS' for x in res),'errors',len(errors),'writes',sum(x[0]!='GET' for x in reqs),flush=True)
+          if any(x[1]!='PASS' for x in res) or any(x[0]!='GET' for x in reqs):raise SystemExit(1)
+          PY_QA
+          set -o pipefail
+          python /tmp/green_r13c_test.py 2>&1 | tee /tmp/green-evidence/console.log
+      - name: Upload isolated QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GREEN-R13C-isolated-QA-${{ github.sha }}
+          path: /tmp/green-evidence/
+          if-no-files-found: warn
