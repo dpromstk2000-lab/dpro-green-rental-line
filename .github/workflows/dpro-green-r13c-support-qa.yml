@@ -9,6 +9,7 @@ on:
       - 'dpro-tutorial-content-green.json'
       - 'guide-center.*'
       - 'support-print-green.html'
+      - 'member.html'
 permissions:
   contents: read
 jobs:
@@ -84,10 +85,10 @@ jobs:
            if role=='owner' and w in [1440,320]:p.screenshot(path=str(out/f'guide-{w}.png'))
            return f'{n} articles + FAQ'
           def prints(p,role):
-           p.goto(root+'support-print-green.html?role='+role);p.wait_for_selector(f'[data-role="{role}"][aria-pressed="true"]',timeout=4000);p.evaluate('window.pc=0;window.print=()=>window.pc++');counts=[]
+           p.goto(root+'support-print-green.html?role='+role);p.wait_for_selector(f'[data-role="{role}"][aria-pressed="true"]',timeout=4000);p.evaluate('() => { window.pc=0; window.print=()=>{window.pc++}; }');assert p.evaluate('window.pc')==0,'print spy not initialized to zero';counts=[]
            for i,k in enumerate(['quick','detail'],1):
-            p.locator('#print-'+k).click();assert p.evaluate('window.pc')==i;file=out/f'{role}-{k}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=True);doc=fitz.open(file);counts.append(len(doc));assert all(abs(pg.rect.width-595.28)<2 and abs(pg.rect.height-841.89)<2 and len(pg.get_text().strip())>25 for pg in doc)
-            if k=='quick':assert len(doc)==1
+            p.locator('#print-'+k).click();assert p.evaluate('window.pc')==i,f'{role} {k}: print spy calls={p.evaluate("window.pc")}, expected={i}';assert p.locator('#'+k+'-sheet').is_visible(),f'{role} {k}: intended sheet hidden';assert not p.locator('#'+('detail' if k=='quick' else 'quick')+'-sheet').is_visible(),f'{role} {k}: other sheet visible';p.evaluate('() => document.fonts.ready.then(()=>true)');file=out/f'{role}-{k}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=True);doc=fitz.open(file);counts.append(len(doc));assert all(abs(pg.rect.width-595.28)<2 and abs(pg.rect.height-841.89)<2 and len(pg.get_text().strip())>25 for pg in doc),f'{role} {k}: invalid PDF pages {[(str(pg.rect),len(pg.get_text().strip())) for pg in doc]}'
+            if k=='quick':assert len(doc)==1,f'{role}: quick PDF has {len(doc)} pages'
             else:
              txt=''.join(pg.get_text().replace('\n','').replace(' ','') for pg in doc)
              for h in p.locator('#detail-sheet .manual-section h2').all_text_contents():assert h.replace(' ','') in txt,h
@@ -124,7 +125,7 @@ jobs:
             ctx.close()
            br.close()
           (out/'qa.json').write_text(json.dumps(dict(scope='actual HTML/CSS with business scripts suppressed; fixture navigation and server responses; origin constants replaced only in fixture; no live API',results=res,pageerrors=errors,api_requests=reqs,blocked=blocked),ensure_ascii=False,indent=2));print('SUMMARY',len(res),sum(x[1]=='PASS' for x in res),'errors',len(errors),'writes',sum(x[0]!='GET' for x in reqs),flush=True)
-          if any(x[1]!='PASS' for x in res) or any(x[0]!='GET' for x in reqs):raise SystemExit(1)
+          if any(x[1]!='PASS' for x in res) or errors or any(x[0]!='GET' for x in reqs):raise SystemExit(1)
           PY_QA
           set -o pipefail
           python /tmp/green_r13c_test.py 2>&1 | tee /tmp/green-evidence/console.log
