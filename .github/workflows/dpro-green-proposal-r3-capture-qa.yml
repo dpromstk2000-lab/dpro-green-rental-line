@@ -108,6 +108,8 @@ jobs:
           responses={
            "/api/health":{"facilityCode":"dpro_green_rental_demo","environment":"demo","productionGuard":True},
            "/api/admin/session":session,
+           "/api/admin/customer-hero":{"hero":{"configured":False}},
+           "/api/public/customer-hero":{"hero":{"configured":False}},
            "/api/staff/session":session,
            "/api/member/session":session,
            "/api/admin/dashboard":{"counts":counts,"today":today,"attention":[]},
@@ -117,7 +119,7 @@ jobs:
            "/api/admin/sites/s1":{"site":site,"areas":[area]},
            "/api/admin/ipad/board":{"counts":{"total":3,"notStarted":1,"working":1,"completed":1,"replacements":1},"items":visits,"staff":[staff],"replacements":[rep]},
            "/api/staff/today":{"items":visits,"counts":{"total":3,"completed":1,"unfinished":2,"replacement":1},"features":staff_features},
-           "/api/staff/visits/v2":{"visit":visits[1],"report":{},"items":[],"assets":plants,"photos":[],"features":staff_features},
+           "/api/staff/visits/v2":{"visit":visits[1],"report":{},"items":[],"assets":plants,"photos":[],"features":staff_features,"maintenance":{"beforePhotoMode":"optional","afterPhotoMode":"required","issuePhotoMode":"required"}},
            "/api/member/overview":{"customer":{"companyName":cus["company_name"],"customerNumber":"SAMPLE-001"},"nextVisits":[visits[0]],"sites":[site],"activeIssues":[],"latestReports":[report],"features":features,"announcements":[]},
            "/api/member/contracts":{"contracts":[contract],"items":[]},
            "/api/member/installations":{"species":species,"assets":plants,"installations":[installation],"assetItems":[{"plant_asset_id":"p1","installation_id":installation["id"],"placement_note":"受付ロビー（架空）"}],"countItems":[]},
@@ -195,7 +197,10 @@ jobs:
           def staff_report(p):
               staff_visit(p)
               p.locator('[data-visit-action="detail"][data-visit-id="v2"]').click(timeout=9000)
-              ensure_visible(p,"#staff-work-form","受付のモンステラ")
+              try:
+                  ensure_visible(p,"#staff-work-form","受付のモンステラ")
+              except Exception as exc:
+                  raise RuntimeError(str(exc)+"; staff dialog: "+p.locator("#staff-dialog-body").inner_text(timeout=2000)[:350]) from exc
           def ipad(p):
               p.goto(BASE+"owner-ipad.html?demo=1",wait_until="domcontentloaded",timeout=15000)
               ensure_visible(p,"#ipad-board","サンプルオフィス")
