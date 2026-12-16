@@ -1,0 +1,299 @@
+name: DPRO GREEN Proposal R3 isolated capture QA
+'on':
+  push:
+    branches: [green-proposal-r3-capture-qa]
+    paths:
+      - '.github/workflows/dpro-green-proposal-r3-capture-qa.yml'
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/green-proposal-r3-capture-qa' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca4d545faf6352bec9ff3cdf4e47881f3d31d621
+          persist-credentials: false
+          fetch-depth: 1
+          path: green-fixed-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify fixed SHA and prepare dependencies only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/green-proposal-r3-capture-qa"
+          test "$(git -C green-fixed-source rev-parse HEAD)" = "ca4d545faf6352bec9ff3cdf4e47881f3d31d621"
+          mkdir -p "$RUNNER_TEMP/green-r3-evidence" "$RUNNER_TEMP/green-r3-home"
+          python -m venv "$RUNNER_TEMP/green-r3-venv"
+          "$RUNNER_TEMP/green-r3-venv/bin/python" -m pip install playwright==1.55.0
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk iproute2 util-linux
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/green-r3-chromium" "$RUNNER_TEMP/green-r3-venv/bin/python" -m playwright install --with-deps chromium
+      - name: Isolated capture (no external network, no non-GET)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/green-proposal-r3-capture-qa"
+          E="$RUNNER_TEMP/green-r3-evidence"
+          mkdir -p "$E"
+          cat > "$RUNNER_TEMP/green-r3-capture.py" <<'PY_CAPTURE'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          import json, mimetypes, urllib.parse, hashlib, os, sys, subprocess, traceback
+          R=Path(os.environ["GREEN_SOURCE"]).resolve()
+          OUT=Path(os.environ["GREEN_EVIDENCE"]).resolve()
+          OUT.mkdir(parents=True,exist_ok=True)
+          SHA="ca4d545faf6352bec9ff3cdf4e47881f3d31d621"
+          ORIGIN="http://127.0.0.1:8765"
+          BASE=ORIGIN+"/dpro-green-rental-line/"
+          API="https://dpro-green-rental-line-api.dpromstk2000.workers.dev"
+          actual=subprocess.check_output(["git","-C",str(R),"rev-parse","HEAD"],text=True).strip()
+          assert actual==SHA, actual
+          today=datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+          dt=today+"T09:00:00+09:00"
+          cus={'id':'c1','customer_number':'SAMPLE-001','company_name':'サンプルオフィス株式会社','contact_name':'担当者A（架空）','status':'active','address':'架空の所在地','phone':'未登録'}
+          site={'id':'s1','customer_id':'c1','site_code':'SITE-001','site_name':'サンプル本社 受付','city':'サンプル市','address_line':'架空の所在地','contact_name':'担当者A','is_active':True}
+          staff={'id':'f1','display_name':'巡回スタッフA（架空）','staff_code':'SAMPLE-STAFF','is_active':True}
+          species=[{'id':'sp1','species_code':'SP-GP-0001','common_name':'モンステラ','category':'観葉植物','indoor_outdoor':'indoor','default_size_code':'L','scientific_name':'Monstera deliciosa'},{'id':'sp2','species_code':'SP-GP-0002','common_name':'パキラ','category':'観葉植物','indoor_outdoor':'indoor','default_size_code':'M'}]
+          plants=[{'id':'p1','asset_code':'PLANT-001','display_name':'受付のモンステラ','species_id':'sp1','species':species[0],'size_code':'L','asset_status':'installed','location_type':'customer_site','current_site_id':'s1','condition_code':'good'},{'id':'p2','asset_code':'PLANT-002','display_name':'予備のパキラ','species_id':'sp2','species':species[1],'size_code':'M','asset_status':'available','location_type':'warehouse','condition_code':'good'}]
+          models=[{'id':'m1','model_code':'CM-GP-0001','model_name':'サンプル鉢モデル','container_type':'pot','size_code':'L','material':'陶器','color_name':'白'}]
+          contract={'id':'ct1','customer_id':'c1','contract_number':'SERVICE-001','status':'active','start_date':'2026-12-01'}
+          visits=[{'id':'v'+str(i),'visit_number':'VISIT-00'+str(i),'customer':cus,'site':site,'customer_id':'c1','site_id':'s1','contract_id':'ct1','planned_date':today,'planned_time_from':str(8+i).zfill(2)+':00','planned_time_to':str(8+i).zfill(2)+':30','planned_work':work,'visit_type':'regular','status':status,'assignments':[{'staff_id':'f1','staff':staff,'assignment_role':'primary'}],'route':{'route_order':i},'metadata':{},'assets':plants} for i,(work,status) in enumerate([('給水・葉清掃・状態確認','not_started'),('鉢周辺清掃・害虫確認','working'),('定期メンテナンス','completed')],1)]
+          rep={'id':'re1','replacement_number':'REP-001','customer':cus,'site':site,'oldAsset':plants[0],'newAsset':plants[1],'severity':'normal','status':'proposed','reason':'葉の状態を確認し交換を検討（架空）','proposed_at':dt}
+          report={'id':'rp1','report_number':'REPORT-001','customer':cus,'site':site,'visit':visits[2],'report_status':'completed','completed_at':dt,'photoCounts':{'total':1,'public':1},'customerReport':{'published_status':'published'},'title':'定期メンテナンス報告（架空）','published_at':dt}
+          features={'plant_management_mode':'asset','container_management_mode':'separate_asset','use_simple_inventory':True,'use_customer_contract_view':True,'use_customer_report_page':True,'use_visit_change_request':True,'use_additional_service_request':True,'use_fixed_visit_rules':True,'use_asset_movement_history':True}
+          session={'facilityCode':'dpro_green_rental_demo','facilityName':'サンプル GREEN（架空）','actorId':'fixture','staffId':'f1','displayName':staff['display_name'],'csrfToken':'fixture','sessionToken':'fixture','expiresAt':'2026-12-16T18:00:00+09:00'}
+          lists={
+          'inquiries':[{'id':'i1','reception_number':'INQ-001','company_name':cus['company_name'],'contact_name':cus['contact_name'],'inquiry_category':'new_rental','source':'web','status':'new','created_at':dt}],
+          'leads':[{'id':'l1','lead_number':'LEAD-001','status':'contacted','next_action':'現地確認候補日を相談','next_action_at':dt,'updated_at':dt}],
+          'site-checks':[{'id':'sc1','check_number':'CHECK-001','customer_id':'c1','site_id':'s1','scheduled_start':dt,'status':'scheduled','updated_at':dt}],
+          'customers':[cus],'sites':[site],'contracts':[contract],'plant-species':species,'container-models':models,'staff':[staff],
+          'installations':[{'id':'i1','installation_number':'INSTALL-001','customer_id':'c1','site_id':'s1','management_mode':'asset','status':'preparing','scheduled_at':dt,'updated_at':dt}],
+          'visits':visits,'visit-rules':[{'id':'vr1','rule_code':'RULE-001','contract_id':'ct1','site_id':'s1','frequency_type':'weekly','interval_value':2,'weekdays':[3],'preferred_time_from':'09:00','preferred_time_to':'09:30','expected_duration_minutes':30,'active_from':'2026-12-01','is_active':True}],
+          'reports':[report],'replacements':[rep],
+          'care':[{'id':'care1','care_number':'CARE-001','plantAsset':plants[1],'care_location':'サンプル養生棚','started_on':today,'next_check_on':'2026-12-23','status':'in_care'}],
+          'disposals':[{'id':'d1','disposal_number':'DISP-001','plantAsset':plants[1],'disposal_type':'recycle','disposed_at':dt,'reason':'架空の処理例'}],
+          'stock':[{'id':'st1','stock_code':'STOCK-001','item_name':'予備鉢','size_code':'L','storage_location':'棚A','current_quantity':8,'available_quantity':6,'reserved_quantity':2,'care_quantity':0,'is_active':True,'warning_threshold':2}],
+          'message-templates':[{'id':'mt1','template_name':'作業完了のご案内','template_key':'visit_complete','category':'作業完了','channel':'LINE','is_active':True}],
+          'notifications':[{'id':'n1','created_at':dt,'customer':cus,'notification_type':'作業完了','mode':'copy','status':'pending','rendered_message':'本日のメンテナンスが完了しました（架空）'}],
+          'announcements':[{'id':'a1','title':'年末年始のお知らせ（架空）','body':'休業日のご案内','status':'draft'}]}
+          counts={'newInquiries':1,'replyWaiting':1,'siteChecksToday':1,'preparing':1,'activeCustomers':1,'activeContracts':1,'todayVisits':3,'unfinishedVisits':2,'installedPlants':1,'replacementCandidates':1,'installationPreparing':1,'stockWarnings':0}
+
+          # Explicit fake data only. No network request is ever continued.
+          session.update(expiresAt=today+"T23:59:00+09:00",facilityName="隔離QA・架空事業所")
+          cus["company_name"]="サンプルオフィス株式会社（架空）"
+          contract["start_date"]=today
+          lists["visit-rules"][0]["active_from"]=today
+          # Current UI expects structured feature entries, not just booleans.
+          definitions={}
+          feature_entries={}
+          for k,v in features.items():
+              group="植物・鉢管理" if k in ("plant_management_mode","container_management_mode","use_simple_inventory","use_asset_movement_history") else "巡回・お客様"
+              allowed=(["asset","count","hybrid"] if k=="plant_management_mode" else ["with_plant","separate_asset"]) if isinstance(v,str) else []
+              definitions[k]={"group":group,"type":"boolean" if isinstance(v,bool) else "enum","allowed":allowed,"recommended":v}
+              feature_entries[k]={"value":v,"isLocked":False}
+          feature_entries["use_plant_qr"]={"value":True,"isLocked":False}
+          definitions["use_plant_qr"]={"group":"植物・鉢管理","type":"boolean","recommended":True}
+          pot={"id":"pot1","container_code":"POT-001","model_id":"m1","asset_status":"installed","location_type":"customer_site","current_site_id":"s1"}
+          staff_features={"useArrivalStatus":True,"useWorkStartStatus":True,"canViewInternalNotes":True,"canViewAddress":True,"canViewEntryInfo":True,"canViewPhone":False,"canProposeReplacement":True,"useBulkMaintenanceCheck":True,"usePerPlantCondition":True,"useMapButton":True}
+          area={"id":"area1","site_id":"s1","area_name":"受付ロビー（架空）","is_active":True}
+          installation=lists["installations"][0]
+          # Exact GET path allowlist only, no wildcard fallback and no non-GET mock.
+          responses={
+           "/api/health":{"facilityCode":"dpro_green_rental_demo","environment":"demo","productionGuard":True},
+           "/api/admin/session":session,
+           "/api/staff/session":session,
+           "/api/member/session":session,
+           "/api/admin/dashboard":{"counts":counts,"today":today,"attention":[]},
+           "/api/admin/assets":{"plants":plants,"containers":[pot]},
+           "/api/admin/features":{"features":feature_entries,"definitions":definitions,"dependencyValidation":{"ok":True,"errors":[]}},
+           "/api/admin/features/history":{"items":[]},
+           "/api/admin/sites/s1":{"site":site,"areas":[area]},
+           "/api/admin/ipad/board":{"counts":{"total":3,"notStarted":1,"working":1,"completed":1,"replacements":1},"items":visits,"staff":[staff],"replacements":[rep]},
+           "/api/staff/today":{"items":visits,"counts":{"total":3,"completed":1,"unfinished":2,"replacement":1},"features":staff_features},
+           "/api/staff/visits/v2":{"visit":visits[1],"report":{},"items":[],"assets":plants,"photos":[],"features":staff_features},
+           "/api/member/overview":{"customer":{"companyName":cus["company_name"],"customerNumber":"SAMPLE-001"},"nextVisits":[visits[0]],"sites":[site],"activeIssues":[],"latestReports":[report],"features":features,"announcements":[]},
+           "/api/member/contracts":{"contracts":[contract],"items":[]},
+           "/api/member/installations":{"species":species,"assets":plants,"installations":[installation],"assetItems":[{"plant_asset_id":"p1","installation_id":installation["id"],"placement_note":"受付ロビー（架空）"}],"countItems":[]},
+           "/api/member/visits":{"visits":visits},
+           "/api/member/reports":{"reports":[report]},
+           "/api/member/replacements":{"replacements":[rep]},
+           "/api/member/link-status":{"linked":False},
+           "/api/admin/integrations/status":{"items":[]},
+          }
+          responses.update({"/api/admin/"+k:{"items":v} for k,v in lists.items()})
+          requests=[]; page_errors=[]; results=[]; substitutions=[]
+          # Only served copies of two scripts differ from fixed source: endpoint redirection
+          # and disabling exactly two auto-login POST branches in favour of original GET
+          # session restoration. No business rendering, DOM or navigation is replaced.
+          def served(p):
+              raw=p.read_bytes()
+              if p.name=="config.js":
+                  old=API.encode()
+                  assert raw.count(old)>=1
+                  raw=raw.replace(old,ORIGIN.encode())
+              if p.name=="green-common.js":
+                  for role in ("admin","staff"):
+                      old=f'if (autoDemo && options.skipDemoRestore !== true && path === "/api/{role}/session")'.encode()
+                      new=f'if (false && options.skipDemoRestore !== true && path === "/api/{role}/session")'.encode()
+                      assert raw.count(old)==1, role
+                      raw=raw.replace(old,new)
+              if p.name in ("config.js","green-common.js"):
+                  item={"file":p.name,"original_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"served_sha256":hashlib.sha256(raw).hexdigest()}
+                  if item not in substitutions:substitutions.append(item)
+              return raw
+          def route_handler(rt):
+              req=rt.request; u=urllib.parse.urlsplit(req.url); m=req.method
+              entry={"screen":screen,"method":m,"origin":u.scheme+"://"+u.netloc,"path":u.path}
+              def deny(reason):
+                  entry["result"]=reason; requests.append(entry);rt.abort()
+              if m!="GET":return deny("BLOCK_NON_GET")
+              if u.scheme!="http" or u.netloc!="127.0.0.1:8765":return deny("BLOCK_EXTERNAL_GET")
+              if u.path.startswith("/api/"):
+                  data=responses.get(u.path)
+                  if data is None:return deny("BLOCK_UNKNOWN_API")
+                  entry["result"]="MOCK_GET";requests.append(entry)
+                  # health contract uses top level fields in the guide.
+                  body={"ok":True,"data":data,**data} if u.path=="/api/health" else {"ok":True,"data":data}
+                  rt.fulfill(status=200,content_type="application/json",body=json.dumps(body,ensure_ascii=False));return
+              prefix="/dpro-green-rental-line/"
+              if not u.path.startswith(prefix):return deny("BLOCK_UNKNOWN_LOCAL")
+              rel=urllib.parse.unquote(u.path[len(prefix):])
+              p=(R/rel).resolve()
+              if not p.is_relative_to(R) or not p.is_file() or any(x.startswith(".") for x in Path(rel).parts):return deny("BLOCK_UNKNOWN_LOCAL")
+              if p.suffix.lower() not in {".html",".css",".js",".json",".png",".jpg",".jpeg",".webp",".svg",".gif",".ico",".woff",".woff2",".ttf",".avif"}:return deny("BLOCK_LOCAL_TYPE")
+              entry["result"]="LOCAL_SOURCE";requests.append(entry)
+              rt.fulfill(status=200,content_type=mimetypes.guess_type(p.name)[0] or "application/octet-stream",body=served(p))
+          def ensure_visible(p,sel,marker):
+              p.locator(sel).first.wait_for(state="visible",timeout=9000)
+              p.wait_for_function("([s,t])=>{const e=document.querySelector(s);return !!e&&e.innerText.includes(t)}",arg=[sel,marker],timeout=9000)
+          def open_owner(p,view):
+              p.goto(BASE+"owner.html?demo=1&view="+view,wait_until="domcontentloaded",timeout=15000)
+              p.locator("#owner-app").wait_for(state="visible",timeout=9000)
+              p.locator(f'[data-view-panel="{view}"]').wait_for(state="visible",timeout=9000)
+          def owner_view(view,sel,marker,click=None):
+              def action(p):
+                  open_owner(p,view)
+                  if click:p.locator(click).first.click(timeout=9000)
+                  ensure_visible(p,sel,marker)
+              return action
+          def calendar(mode):
+              def action(p):
+                  open_owner(p,"visits")
+                  p.locator('[data-green-mode="'+mode+'"]').click(timeout=9000)
+                  ensure_visible(p,"#green-r1-grid","サンプルオフィス")
+              return action
+          def staff_visit(p):
+              p.goto(BASE+"staff.html?demo=1",wait_until="domcontentloaded",timeout=15000)
+              ensure_visible(p,"#staff-route-list","サンプルオフィス")
+          def staff_report(p):
+              staff_visit(p)
+              p.locator('[data-visit-action="detail"][data-visit-id="v2"]').click(timeout=9000)
+              ensure_visible(p,"#staff-work-form","受付のモンステラ")
+          def ipad(p):
+              p.goto(BASE+"owner-ipad.html?demo=1",wait_until="domcontentloaded",timeout=15000)
+              ensure_visible(p,"#ipad-board","サンプルオフィス")
+          def member(p,tab=None):
+              p.goto(BASE+"member.html?demo=1",wait_until="domcontentloaded",timeout=15000)
+              ensure_visible(p,"#portal","サンプルオフィス")
+              ensure_visible(p,"#tab-content","定期")
+              if tab:
+                  p.locator('[data-tab="'+tab+'"]').click(timeout=9000)
+                  ensure_visible(p,"#tab-content","モンステラ" if tab=="plants" else "定期")
+          tasks=[
+           ("owner-dashboard","owner","owner.html",1440,1000,owner_view("dashboard","#dashboard-stats","本日の巡回")),
+           ("owner-plants","owner","owner.html",1440,1000,owner_view("assets","#plant-asset-rows","PLANT-001")),
+           ("owner-containers","owner","owner.html",1440,1000,owner_view("assets","#container-asset-rows","POT-001",'[data-asset-tab="containers"]')),
+           ("owner-sites","owner","owner.html",1440,1000,owner_view("sites","#site-rows","サンプル本社")),
+           ("owner-installations","owner","owner.html",1440,1000,owner_view("installations","#installation-rows","INSTALL-001")),
+           ("owner-visit-list","owner","owner.html",1440,1000,owner_view("visits","#visit-rows","サンプルオフィス")),
+           ("owner-visit-day","owner","owner.html",1440,1000,calendar("day")),
+           ("owner-visit-week","owner","owner.html",1440,1000,calendar("week")),
+           ("owner-visit-month","owner","owner.html",1440,1000,calendar("month")),
+           ("owner-visit-rules","owner","owner.html",1440,1000,owner_view("visits","#visit-rule-rows","RULE-001",'[data-visit-tab="rules"]')),
+           ("owner-reports","owner","owner.html",1440,1000,owner_view("reports","#report-rows","サンプルオフィス")),
+           ("owner-replacements","owner","owner.html",1440,1000,owner_view("replacements","#replacement-rows","REP-001")),
+           ("owner-care","owner","owner.html",1440,1000,owner_view("replacements","#care-rows","CARE-001",'[data-replacement-tab="care"]')),
+           ("owner-features","owner","owner.html",1440,1000,owner_view("features","#feature-groups","植物管理方式")),
+           ("ipad-board","ipad","owner-ipad.html",1100,900,ipad),
+           ("staff-route","staff","staff.html",390,844,staff_visit),
+           ("staff-report","staff","staff.html",390,844,staff_report),
+           ("member-home","member","member.html",390,844,member),
+           ("member-plants","member","member.html",390,844,lambda p:member(p,"plants")),
+          ]
+          def write_evidence():
+              (OUT/"capture-results.json").write_text(json.dumps({"fixed_sha":SHA,"actual_sha":actual,"utc":datetime.now(ZoneInfo("UTC")).isoformat(),"source":"fixed checkout + local synthetic GET fixtures; original business scripts run; config and session restore substitutions only; not live DEMO or auth QA","results":results,"requests":requests,"page_errors":page_errors,"substitutions":substitutions},ensure_ascii=False,indent=2))
+              (OUT/"capture-summary.txt").write_text("固定SHA "+SHA+"\n新規撮影 "+str(sum(x["status"]=="CAPTURED" for x in results))+"/"+str(len(tasks))+"\nCAPTUREDは隔離模擬画面候補。公開実画面・実認証・保存動作の合格を意味しない。\n")
+          # The OS-level network namespace is mandatory. No default-network fallback.
+          # Python check: only loopback interface exists.
+          links=json.loads(subprocess.check_output(["ip","-j","link","show"],text=True))
+          assert {x["ifname"] for x in links}=={"lo"},links
+          assert not json.loads(subprocess.check_output(["ip","-j","route","show","default"],text=True)), "unexpected default route"
+          screen="startup"
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch(headless=True)
+                  for screen,role,path,w,h,action in tasks:
+                      r={"screen":screen,"role":role,"file":path,"sha":SHA,"captured_at":datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(),"viewport":[w,h],"fixture":"synthetic GET only","status":"FAILED"}
+                      ctx=None
+                      start=len(requests);errstart=len(page_errors)
+                      try:
+                          ctx=browser.new_context(viewport={"width":w,"height":h},device_scale_factor=1,timezone_id="Asia/Tokyo",service_workers="block",has_touch=w<1200,accept_downloads=False)
+                          ctx.route("**/*",route_handler)
+                          ctx.route_web_socket("**/*",lambda ws: (requests.append({"screen":screen,"method":"WS","result":"BLOCK_WEBSOCKET"}),ws.close()))
+                          p=ctx.new_page()
+                          p.set_default_timeout(9000)
+                          p.on("pageerror",lambda e:page_errors.append({"screen":screen,"error":str(e)[:500]}))
+                          action(p)
+                          p.evaluate("() => document.fonts.ready.then(()=>true)")
+                          p.wait_for_timeout(600)
+                          bad=[x for x in requests[start:] if x["result"] in ("BLOCK_NON_GET","BLOCK_UNKNOWN_API","BLOCK_WEBSOCKET")]
+                          assert not bad, "Unexpected API or non-GET blocked: "+str(bad)
+                          assert not page_errors[errstart:], "JS errors: "+str(page_errors[errstart:])
+                          assert p.url.startswith(BASE), "navigation outside fixture"
+                          assert p.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),"document horizontal overflow"
+                          p.screenshot(path=str(OUT/(screen+".png")),animations="disabled",full_page=True,timeout=15000)
+                          r["status"]="CAPTURED"
+                          r["image"]=screen+".png"
+                          r["sha256"]=hashlib.sha256((OUT/r["image"]).read_bytes()).hexdigest()
+                      except Exception as e:
+                          r["error"]=str(e)[:1000]
+                          print("FAILED",screen,r["error"],flush=True)
+                      finally:
+                          if ctx:ctx.close()
+                          r["blocked"]=[x for x in requests[start:] if x["result"].startswith("BLOCK")]
+                          r["page_errors"]=page_errors[errstart:]
+                          results.append(r);write_evidence()
+                      print(r["status"],screen,flush=True)
+                  browser.close()
+          finally:
+              write_evidence()
+          if len(results)!=len(tasks) or any(x["status"]!="CAPTURED" for x in results):sys.exit(1)
+          PY_CAPTURE
+          "$RUNNER_TEMP/green-r3-venv/bin/python" -m py_compile "$RUNNER_TEMP/green-r3-capture.py"
+          # Only this process tree enters the disconnected namespace. The
+          # runner itself can later upload evidence; no fallback is allowed.
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin HOME="$2" LANG=C.UTF-8 \
+              PLAYWRIGHT_BROWSERS_PATH="$3" GREEN_SOURCE="$4" GREEN_EVIDENCE="$5" \
+              "$6" "$7"
+          ' _ "$(id -un)" "$RUNNER_TEMP/green-r3-home" "$RUNNER_TEMP/green-r3-chromium" \
+              "$GITHUB_WORKSPACE/green-fixed-source" "$E" \
+              "$RUNNER_TEMP/green-r3-venv/bin/python" "$RUNNER_TEMP/green-r3-capture.py" \
+              2>&1 | tee "$E/console.log"
+      - name: Upload isolated capture evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GREEN-PROPOSAL-R3-CAPTURE-ca4d545
+          path: ${{ runner.temp }}/green-r3-evidence/
+          if-no-files-found: warn
+          retention-days: 7
